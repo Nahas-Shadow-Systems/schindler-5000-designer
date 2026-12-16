@@ -382,15 +382,46 @@ $('views').onclick=e=>{const b=e.target.closest('button');if(b)setView(b.dataset
 let tween=null;
 function camFor(v){const{W,D}=dims,a=camera.aspect;
  const fovIn=d=>{const hf=2*Math.atan((W/2+.04)/d);return Math.min(90,Math.max(70,2*Math.atan(Math.tan(hf/2)/a)*180/Math.PI))};
- if(v==='rear')return{p:[0,1.4,D/2-.05],t:[0,1.08,-D/2],f:fovIn(D-.06)};
- if(v==='door')return{p:[W*.15,1.5,-D/2+.06],t:[0,1.15,D*.1],f:fovIn(D-.06)};
+ if(v==='rear')return{yaw:0,pitch:-.23,f:fovIn(D-.06)};
+ if(v==='door')return{yaw:.22-Math.PI,pitch:-.3,f:fovIn(D-.06)};
  const k=Math.max(1,1.1/a);
  if(v==='over')return{p:[W*.32,2.2+1.5*k,D/2+(1.6+Math.max(W,D)*.7)*k],t:[0,.85,-D*.12],f:40};
  return{p:[.7,1.55,D/2+.1+3.1*k],t:[0,1.2,D/2],f:45};
 }
+/* Inside views: the visitor stands in the car and turns their head. The eye stays on an ellipse within the walls, so it can never leave the cabin. */
+const inside=()=>view==='rear'||view==='door';
+const look={yaw:0,pitch:0,f:70,yawT:0,pitchT:0,fT:70};
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+const eyeAt=yaw=>new T.Vector3(-Math.sin(yaw)*(dims.W/2-.06),1.4,Math.cos(yaw)*(dims.D/2-.06));
+const aim=d=>({yaw:Math.atan2(d.x,-d.z),pitch:Math.asin(clamp(d.y,-1,1))});
+function pose(p,yaw,pitch,f){camera.position.copy(p);camera.rotation.set(pitch,-yaw,0,'YXZ');if(camera.fov!==f){camera.fov=f;camera.updateProjectionMatrix()}}
 function setView(v,instant){view=v;[...$('views').children].forEach(b=>b.classList.toggle('on',b.dataset.v===v));
  if(v==='land'&&!instant)setTimeout(()=>setDoors(true),500);
- const c=camFor(v);tween={from:{p:camera.position.clone(),t:controls.target.clone(),f:camera.fov},to:{p:new T.Vector3(...c.p),t:new T.Vector3(...c.t),f:c.f},k:instant?1:0}}
+ const c=camFor(v),from={p:camera.position.clone(),...aim(camera.getWorldDirection(new T.Vector3())),f:camera.fov};let to;
+ if(inside()){to={p:eyeAt(c.yaw),yaw:c.yaw,pitch:c.pitch,f:c.f};Object.assign(look,{yaw:c.yaw,pitch:c.pitch,f:c.f,yawT:c.yaw,pitchT:c.pitch,fT:c.f})}
+ else{const p=new T.Vector3(...c.p),t=new T.Vector3(...c.t);to={p,t,...aim(t.clone().sub(p).normalize()),f:c.f}}
+ to.yaw=from.yaw+Math.atan2(Math.sin(to.yaw-from.yaw),Math.cos(to.yaw-from.yaw));
+ // landing: stay in front of the wall and above the floor
+ const l=v==='land';controls.minAzimuthAngle=l?-1.2:-Infinity;controls.maxAzimuthAngle=l?1.2:Infinity;controls.maxPolarAngle=l?Math.PI/2:Math.PI;
+ controls.enabled=false;tween={from,to,k:instant?1:0}}
+function moveCamera(dt){
+ if(tween){controls.update();tween.k=Math.min(1,tween.k+dt*1.6);const{from:a,to:b}=tween,e=1-(1-tween.k)**3,m=k=>a[k]+(b[k]-a[k])*e;
+  pose(a.p.clone().lerp(b.p,e),m('yaw'),m('pitch'),m('f'));
+  if(tween.k>=1){tween=null;if(b.t){controls.target.copy(b.t);controls.enabled=true}}}
+ else if(inside()){const e=1-Math.exp(-dt*16);for(const k of['yaw','pitch','f'])look[k]+=(look[k+'T']-look[k])*e;pose(eyeAt(look.yaw),look.yaw,look.pitch,look.f)}
+ else controls.update();
+}
+{const el=renderer.domElement,pts=new Map(),zoom=k=>{look.fT=clamp(look.fT*k,30,95)},gap=()=>{const[a,b]=[...pts.values()];return Math.hypot(a.x-b.x,a.y-b.y)};
+ el.addEventListener('pointerdown',e=>{if(!inside())return;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});el.setPointerCapture(e.pointerId)});
+ el.addEventListener('pointermove',e=>{const o=pts.get(e.pointerId);if(!o)return;const n={x:e.clientX,y:e.clientY};
+  if(!inside()||tween){pts.set(e.pointerId,n);return}
+  if(pts.size===2){const g=gap();pts.set(e.pointerId,n);zoom(g/Math.max(1,gap()));return}
+  pts.set(e.pointerId,n);if(pts.size>2)return;
+  const k=look.f*Math.PI/180/stage.clientHeight;look.yawT-=(n.x-o.x)*k;look.pitchT=clamp(look.pitchT+(n.y-o.y)*k,-1.3,1.3)});
+ for(const ev of['pointerup','pointercancel','lostpointercapture'])el.addEventListener(ev,e=>pts.delete(e.pointerId));
+ el.addEventListener('wheel',e=>{if(!inside())return;e.preventDefault();if(!tween)zoom(Math.exp(clamp(e.deltaY,-120,120)*.0012))},{passive:false});
+}
+
 function fitCam(keep){if(keep&&tween===null)setView(view)}
 
 function resize(){const w=stage.clientWidth,h=stage.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
@@ -398,11 +429,10 @@ new ResizeObserver(()=>{resize();setView(view,true)}).observe(stage);
 resize();build();setView('land',true);setTimeout(()=>setDoors(true),500);
 let last=performance.now();
 function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;
- if(tween){tween.k=Math.min(1,tween.k+dt*1.6);const e=1-(1-tween.k)**3;camera.position.lerpVectors(tween.from.p,tween.to.p,e);controls.target.lerpVectors(tween.from.t,tween.to.t,e);camera.fov=tween.from.f+(tween.to.f-tween.from.f)*e;camera.updateProjectionMatrix();if(tween.k>=1)tween=null}
+ moveCamera(dt);
  if(fg){const ov=view==='over';fg.visible=lg.visible=!ov}
- animDoors(dt);controls.update();renderer.render(scene,camera);requestAnimationFrame(loop)}
+ animDoors(dt);renderer.render(scene,camera);requestAnimationFrame(loop)}
 requestAnimationFrame(loop);
-['pointerdown','wheel'].forEach(ev=>renderer.domElement.addEventListener(ev,()=>{tween=null},{passive:true}));
 }
 </script>
 </body>
