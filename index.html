@@ -376,7 +376,7 @@ function animDoors(dt){const tgt=doorOpen?1:0;doorT+=Math.sign(tgt-doorT)*Math.m
 
 /* views */
 const VIEWS=[['rear','Rear wall'],['door','Door side'],['over','Overview'],['land','Landing']];
-let view='rear';
+let view='land';
 $('views').innerHTML=VIEWS.map(([k,l])=>`<button data-v="${k}">${l}</button>`).join('');
 $('views').onclick=e=>{const b=e.target.closest('button');if(b)setView(b.dataset.v)};
 let tween=null;
@@ -395,7 +395,7 @@ function fitCam(keep){if(keep&&tween===null)setView(view)}
 
 function resize(){const w=stage.clientWidth,h=stage.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
 new ResizeObserver(()=>{resize();setView(view,true)}).observe(stage);
-resize();build();setView('rear',true);
+resize();build();setView('land',true);setTimeout(()=>setDoors(true),500);
 let last=performance.now();
 function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;
  if(tween){tween.k=Math.min(1,tween.k+dt*1.6);const e=1-(1-tween.k)**3;camera.position.lerpVectors(tween.from.p,tween.to.p,e);controls.target.lerpVectors(tween.from.t,tween.to.t,e);camera.fov=tween.from.f+(tween.to.f-tween.from.f)*e;camera.updateProjectionMatrix();if(tween.k>=1)tween=null}
